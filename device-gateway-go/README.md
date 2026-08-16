@@ -52,6 +52,7 @@ History is held only in memory, with fixed limits of 3,000 samples per device, 3
 | `LOBE_API_BASE_URL` | `https://app.lobehub.com` | LobeHub server that verifies API key WebSocket auth. Point this at your own LobeHub instance for self-hosted deployments. |
 | `READ_TIMEOUT` | `30s` | Go HTTP server read timeout. |
 | `WRITE_TIMEOUT` | `1m` | Go HTTP server write timeout. |
+| `REQUEST_LOG_ENABLED` | `false` | Enable one structured log line per HTTP request. |
 | `SHUTDOWN_TIMEOUT` | `10s` | Graceful shutdown timeout. |
 
 Protocol-level timeouts intentionally match the Worker implementation: devices must authenticate within 10 seconds and send heartbeats at least every 90 seconds.
