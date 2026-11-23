@@ -522,18 +522,16 @@ func (o *operation) collectReplayLocked(since int) ([]json.RawMessage, bool, Ses
 	return payloads, o.replayGapLocked(since), o.record.Status
 }
 
-// replayGapLocked keeps the upstream resume-check entry point while sharing the
-// single gap definition used by replay collection.
 func (o *operation) replayGapLocked(since int) bool {
-	return eventReplayHasGap(o.eventBuffer, since, o.eventCounter)
-}
-
-func eventReplayHasGap(buffer []bufferedEvent, since int, counter int) bool {
-	if since > counter {
-		// The client saw a newer process than the one now serving it.
+	// A cursor ahead of the local counter means this process was restored
+	// from an older snapshot; report a gap so the client refills.
+	if since > o.eventCounter {
 		return true
 	}
-	return counter > since && (len(buffer) == 0 || parseEventID(buffer[0].ID) > since+1)
+	if len(o.eventBuffer) == 0 {
+		return o.eventCounter > since
+	}
+	return since < parseEventID(o.eventBuffer[0].ID)-1
 }
 
 func (o *operation) hubSnapshot() (string, SessionStatus, *operationMeta) {
@@ -875,7 +873,6 @@ type operationConnection struct {
 	att            clientAttachment
 	authTimer      *time.Timer
 	heartbeatTimer *time.Timer
-	lastSeq        int
 	mu             sync.RWMutex
 	operation      *operation
 	ws             *wsConn
@@ -1170,23 +1167,8 @@ func broadcast(connections []*operationConnection, payload []byte) {
 	if payload == nil {
 		return
 	}
-	id := messageID(payload)
 	for _, conn := range connections {
-		conn.mu.Lock()
-		// Only sequenced events are deduplicated. Control frames such as
-		// session_complete carry no event id and must always be delivered.
-		if id > 0 {
-			if id <= conn.lastSeq {
-				conn.mu.Unlock()
-				continue
-			}
-			conn.lastSeq = id
-		}
-		err := conn.writeRaw(payload)
-		conn.mu.Unlock()
-		if err != nil {
-			_ = conn.ws.close()
-		}
+		conn.writeOrClose(payload)
 	}
 }
 

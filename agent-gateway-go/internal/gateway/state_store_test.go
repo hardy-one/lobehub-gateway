@@ -225,7 +225,7 @@ func TestCollectReplayAheadClientReportsGap(t *testing.T) {
 	}
 }
 
-func TestV1AheadClientResumeResetsLastSeq(t *testing.T) {
+func TestV1AheadClientGetsGapAndLaterEvents(t *testing.T) {
 	_, ts := testStateServer(t)
 	postJSON(t, ts.URL+"/api/operations/init", map[string]any{"operationId": "op-ahead-v1", "userId": "user-1"}, http.StatusOK)
 	postJSON(t, ts.URL+"/api/operations/push-event", eventBody("op-ahead-v1", "before-resume", "stream_chunk"), http.StatusOK)
@@ -245,7 +245,7 @@ func TestV1AheadClientResumeResetsLastSeq(t *testing.T) {
 	postJSON(t, ts.URL+"/api/operations/push-event", eventBody("op-ahead-v1", "after-resume", "stream_chunk"), http.StatusOK)
 	message := ws.readJSON(t)
 	if message["type"] != "agent_event" || message["id"] != "2" {
-		t.Fatalf("expected v1 live event after lastSeq reset, got %+v", message)
+		t.Fatalf("expected v1 live event after gap, got %+v", message)
 	}
 }
 
