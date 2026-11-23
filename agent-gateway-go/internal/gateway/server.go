@@ -52,7 +52,13 @@ func NewServer(cfg Config, log *slog.Logger) *Server {
 		operations:       map[string]*operation{},
 		v2Connections:    map[*hubConnection]struct{}{},
 	}
-	srv.stateStore = newOperationStateStore(cfg.StateDBPath, log)
+	// An empty StateDBPath means persistence is disabled: production config
+	// always supplies a path (GATEWAY_STATE_DB or the /data default), while
+	// tests that want persistence attach a store explicitly. This keeps
+	// servers constructed without a path free of background goroutines.
+	if cfg.StateDBPath != "" {
+		srv.stateStore = newOperationStateStore(cfg.StateDBPath, log)
+	}
 	return srv
 }
 

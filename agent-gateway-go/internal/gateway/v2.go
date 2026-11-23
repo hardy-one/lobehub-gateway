@@ -198,10 +198,15 @@ func (c *hubConnection) completeSubscribe(operationID string) {
 	events, gap, replayStatus := op.collectReplay(jsonNumberString(since))
 	gap = gap || ahead
 	if gap {
+		// Snapshot the counter under the operation lock; pushEvent updates it
+		// concurrently on the HTTP path.
+		op.mu.RLock()
+		counter := op.eventCounter
+		op.mu.RUnlock()
 		c.server.log.Info("event replay gap detected",
 			"operationId", operationID,
 			"lastEventId", jsonNumberString(since),
-			"eventCounter", op.eventCounter,
+			"eventCounter", counter,
 		)
 	}
 	filtered := events[:0]

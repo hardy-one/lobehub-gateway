@@ -228,7 +228,7 @@ func TestSlowTerminalResumeDoesNotExpireHeartbeat(t *testing.T) {
 
 func terminalReplaySocket(t *testing.T, cleanupDelay, heartbeatTimeout time.Duration) (*testWS, *Server) {
 	t.Helper()
-	srv := NewServer(Config{ServiceToken: "service-token"})
+	srv := NewServer(Config{ServiceToken: "service-token"}, nil)
 	srv.cleanupDelay = cleanupDelay
 	srv.heartbeatTimeout = heartbeatTimeout
 	const operationID = "terminal-replay"

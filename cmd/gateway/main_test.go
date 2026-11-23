@@ -253,6 +253,14 @@ func TestNewServicesUsesPerServiceLoggers(t *testing.T) {
 	for _, svc := range services {
 		svc.logger.Info("check")
 	}
+	// oss-center and the message gateway own background goroutines that log
+	// through the same handler; stop them before reading the buffer or the
+	// read races with an in-flight pass.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	for _, svc := range services {
+		_ = svc.shutdown(ctx)
+	}
 	output := buf.String()
 	for _, prefix := range []string{"[agent] check", "[device] check", "[asr] check", "[message] check", "[oss] check"} {
 		if !strings.Contains(output, prefix) {
