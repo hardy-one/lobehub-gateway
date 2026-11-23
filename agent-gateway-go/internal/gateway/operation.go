@@ -207,7 +207,9 @@ func (o *operation) statusSnapshot() (bool, SessionStatus) {
 
 func (o *operation) nextEventIDLocked() string {
 	o.eventCounter++
-	if o.server.stateStore != nil {
+	// Operations can be constructed without a server for unit tests
+	// (newOperation(nil, ...)); persistence hooks only apply when one exists.
+	if o.server != nil && o.server.stateStore != nil {
 		o.server.stateStore.queueCounter(o.record.OperationID, o.eventCounter)
 	}
 	return jsonNumberString(o.eventCounter)
@@ -406,10 +408,16 @@ func (o *operation) resolveInput(requestID string, content string) {
 func (o *operation) handleResume(conn *operationConnection, lastEventID string, wantStatus bool) {
 	payloads, gap, status := o.collectReplay(lastEventID)
 	if gap {
+		// Read the counter under the operation lock: pushEvent increments it
+		// concurrently on the HTTP path.
+		o.mu.RLock()
+		operationID := o.record.OperationID
+		counter := o.eventCounter
+		o.mu.RUnlock()
 		o.server.log.Info("event replay gap detected",
-			"operationId", o.record.OperationID,
+			"operationId", operationID,
 			"lastEventId", lastEventID,
-			"eventCounter", o.eventCounter,
+			"eventCounter", counter,
 		)
 	}
 	// Mirror upstream AgentOperationDO.handleResume: only confirm a status we
@@ -1165,11 +1173,15 @@ func broadcast(connections []*operationConnection, payload []byte) {
 	id := messageID(payload)
 	for _, conn := range connections {
 		conn.mu.Lock()
-		if id <= conn.lastSeq {
-			conn.mu.Unlock()
-			continue
+		// Only sequenced events are deduplicated. Control frames such as
+		// session_complete carry no event id and must always be delivered.
+		if id > 0 {
+			if id <= conn.lastSeq {
+				conn.mu.Unlock()
+				continue
+			}
+			conn.lastSeq = id
 		}
-		conn.lastSeq = id
 		err := conn.writeRaw(payload)
 		conn.mu.Unlock()
 		if err != nil {
