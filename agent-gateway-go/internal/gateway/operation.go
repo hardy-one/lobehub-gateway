@@ -827,9 +827,11 @@ func (o *operation) cleanup() {
 	o.stopWatchdogLocked()
 	o.stopCleanupLocked()
 	operationID := o.record.OperationID
-	if o.server.stateStore != nil {
-		o.server.stateStore.remove(operationID)
-	}
+	// Keep the persisted terminal status. A client that suspended the app
+	// during a long run may resubscribe well after this in-memory object is
+	// reclaimed; handleStatus and getOrCreateOperation restore the terminal
+	// status from SQLite and end the run instead of leaving it spinning.
+	// The state store's 24h orphan TTL reclaims the row.
 	o.mu.Unlock()
 
 	// Retire the operation without waiting for terminal recovery to finish.
