@@ -131,7 +131,7 @@ func TestOperationStateRestoresTerminalStatus(t *testing.T) {
 	}
 }
 
-func TestOperationStateRestoresCounterOnlyForRunningStatus(t *testing.T) {
+func TestOperationStateInterruptsUnfinishedStatusOnRestore(t *testing.T) {
 	for _, status := range []SessionStatus{StatusRunning, "idle", "waiting_for_human", "waiting_for_async_tool", "waiting_for_client"} {
 		t.Run(string(status), func(t *testing.T) {
 			store := testStateStore(t)
@@ -149,8 +149,8 @@ func TestOperationStateRestoresCounterOnlyForRunningStatus(t *testing.T) {
 			srv := NewServer(Config{ServiceToken: "service-token"}, nil)
 			srv.stateStore = store
 			op := srv.getOrCreateOperation(operationID)
-			if op.record.Status != "" || op.eventCounter != 9 || op.record.UserID != "user-1" || !op.record.CreatedAt.Equal(created) {
-				t.Fatalf("running state restore wrong: status=%q counter=%d user=%q created=%v", op.record.Status, op.eventCounter, op.record.UserID, op.record.CreatedAt)
+			if op.record.Status != StatusInterrupted || op.eventCounter != 9 || op.record.UserID != "user-1" || !op.record.CreatedAt.Equal(created) {
+				t.Fatalf("unfinished state restore wrong: status=%q counter=%d user=%q created=%v", op.record.Status, op.eventCounter, op.record.UserID, op.record.CreatedAt)
 			}
 		})
 	}
@@ -182,8 +182,8 @@ func TestOperationStateRestartReplayAndGap(t *testing.T) {
 
 	_, restarted := newStateServer()
 	defer restarted.Close()
-	if status := statusOf(t, restarted.URL, "op-restart"); status != "" {
-		t.Fatalf("running operation with no in-memory state must report an empty status, got %s", status)
+	if status := statusOf(t, restarted.URL, "op-restart"); status != string(StatusInterrupted) {
+		t.Fatalf("unfinished operation restored with status %q, want interrupted", status)
 	}
 	postJSON(t, restarted.URL+"/api/operations/update-status", map[string]any{
 		"operationId": "op-restart", "status": "completed", "summary": "done",
@@ -208,6 +208,50 @@ func TestOperationStateRestartReplayAndGap(t *testing.T) {
 	message := ws.readJSON(t)
 	if message["type"] != "agent_event" {
 		t.Fatalf("expected a live event after an ahead-client resume, got %+v", message)
+	}
+}
+
+func TestRestartedOperationRepliesInterruptedToResume(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "gateway.db")
+	newStateServer := func() (*Server, *httptest.Server) {
+		srv := NewServer(Config{ServiceToken: "service-token", LobeAPIBaseURL: "http://127.0.0.1:1"}, nil)
+		srv.stateStore = newOperationStateStoreWithPath(dbPath, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		srv.authTimeout = time.Second
+		srv.heartbeatTimeout = time.Second
+		srv.cleanupDelay = time.Hour
+		t.Cleanup(func() {
+			srv.stateStore.flush()
+			_ = srv.stateStore.db.Close()
+		})
+		return srv, httptest.NewServer(srv.Routes())
+	}
+
+	srv, httpSrv := newStateServer()
+	const opID = "op-resume-interrupted"
+	postJSON(t, httpSrv.URL+"/api/operations/init", map[string]any{"operationId": opID, "userId": "user-1"}, http.StatusOK)
+	postJSON(t, httpSrv.URL+"/api/operations/push-event", eventBody(opID, "before-restart", "stream_chunk"), http.StatusOK)
+	srv.stateStore.flush()
+	httpSrv.Close()
+
+	_, restarted := newStateServer()
+	defer restarted.Close()
+
+	ws := dialWebSocket(t, restarted.URL, "/ws?operationId="+opID)
+	defer ws.close()
+	ws.writeJSON(t, map[string]any{"type": "auth", "token": "service-token"})
+	if msg := ws.readJSON(t); msg["type"] != "auth_success" {
+		t.Fatalf("unexpected auth message: %+v", msg)
+	}
+	// The client asks for the authoritative status on every connect and only
+	// finishes on a terminal one; an unfinished run must answer with a status
+	// it accepts, or it waits forever.
+	ws.writeJSON(t, map[string]any{"type": "resume", "lastEventId": "1", "wantStatus": true})
+	complete := ws.readJSON(t)
+	if complete["type"] != "resume_complete" {
+		t.Fatalf("expected resume_complete, got %+v", complete)
+	}
+	if complete["status"] != string(StatusInterrupted) {
+		t.Fatalf("resume_complete status = %v, want interrupted", complete["status"])
 	}
 }
 

@@ -174,10 +174,15 @@ func TestLobiRestartWaitingStatusIsNotRestored(t *testing.T) {
 	if msg := ws.readJSON(t); msg["type"] != "auth_success" {
 		t.Fatalf("unexpected auth message: %+v", msg)
 	}
-	// v1 sends no resume_complete while the restored status is empty; the
-	// important contract is that it must not send waiting_for_human.
+	// The approval channel died with the old process, so the run is reported
+	// interrupted — a terminal status the client accepts. It must never come
+	// back as waiting_for_human, which would leave the client waiting on an
+	// approval nobody can send.
 	ws.writeJSON(t, map[string]any{"type": "resume", "lastEventId": "0", "wantStatus": true})
-	wsExpectNoMessage(t, ws, 300*time.Millisecond)
+	complete := ws.readJSON(t)
+	if complete["type"] != "resume_complete" || complete["status"] != string(StatusInterrupted) {
+		t.Fatalf("restored waiting run must reply interrupted, got %+v", complete)
+	}
 
 	// A new event must be delivered; with the counter restored it gets id 3
 	// (ids 1 and 2 were consumed by the two seed messages). Without a restored
