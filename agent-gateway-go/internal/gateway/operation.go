@@ -100,10 +100,24 @@ func (o *operation) applyRestoredState(record stateRecord) {
 		return
 	}
 	// Pending confirmations, inputs and open LLM calls never survive a
-	// restart. Restoring a waiting status would leave the client blocked on
-	// an approval that can never be answered; an empty status lets the next
-	// pushed event or LobeHub's running-operation marker resolve the run.
-	o.record.Status = ""
+	// restart, so a waiting status would leave the client blocked on an
+	// approval that can never be answered. An empty status is worse: the
+	// client asks for the authoritative status on every connect (resume with
+	// wantStatus) and only finishes on a terminal one, so it would wait forever
+	// for a reply the gateway never sends. Report the run as interrupted — a
+	// terminal status the clients accept — and persist it so a later restart
+	// does not re-derive it. A live producer that reconnects can still move the
+	// status forward through updateStatus.
+	o.record.Status = StatusInterrupted
+	o.server.log.Info("unfinished operation restored as interrupted",
+		"operationId", o.record.OperationID,
+		"previousStatus", record.Status,
+	)
+	if o.server.stateStore != nil {
+		o.server.stateStore.flushCounter(o.record.OperationID, o.eventCounter)
+		o.server.stateStore.save(o.snapshotStateLocked())
+	}
+	o.scheduleCleanupLocked()
 }
 
 type operationStateSnapshot struct {

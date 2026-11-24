@@ -348,14 +348,20 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if op == nil {
 		if s.stateStore != nil {
 			if record, ok := s.stateStore.load(operationID); ok {
-				if isTerminalStatus(record.Status) {
-					s.log.Info("terminal operation restored",
-						"operationId", operationID,
-						"status", record.Status,
-					)
-					writeJSON(w, http.StatusOK, map[string]any{"clientConnected": false, "status": record.Status})
-					return
+				status := record.Status
+				if !isTerminalStatus(status) {
+					// An unfinished run cannot continue after a restart:
+					// pending approvals and inputs are gone. Report the same
+					// interrupted status a resumed client gets, instead of an
+					// empty one that readers treat as still running.
+					status = StatusInterrupted
 				}
+				s.log.Info("terminal operation restored",
+					"operationId", operationID,
+					"status", status,
+				)
+				writeJSON(w, http.StatusOK, map[string]any{"clientConnected": false, "status": status})
+				return
 			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"clientConnected": false, "status": ""})

@@ -63,7 +63,7 @@ The inactivity watchdog starts at operation initialization. Every backend activi
 | `SERVICE_TOKEN` | required | Shared service token for `/api/operations/*` and WebSocket service-token auth. The process refuses to start without it. |
 | `JWKS_PUBLIC_KEY` | empty | JWKS JSON containing an RS256 public key for JWT WebSocket auth. |
 | `LOBE_API_BASE_URL` | `https://app.lobehub.com` | LobeHub API base URL used for backend callbacks such as abandoned-operation reconciliation and tool-result forwarding. Point this at your own LobeHub instance for self-hosted deployments. |
-| `GATEWAY_STATE_DB` | `/data/agent-gateway.db` | SQLite file for operation status and event counters. The parent directory must exist; if it cannot be opened, persistence is disabled with a warning and the gateway still starts. Terminal rows are kept after the in-memory operation is reclaimed (24h orphan TTL), so a client that reconnects late still reads the terminal status instead of an empty operation. |
+| `GATEWAY_STATE_DB` | `/data/agent-gateway.db` | SQLite file for operation status and event counters. The parent directory must exist; if it cannot be opened, persistence is disabled with a warning and the gateway still starts. Terminal rows are kept after the in-memory operation is reclaimed (24h orphan TTL), so a client that reconnects late still reads the terminal status instead of an empty operation. A run that was still unfinished when the process restarted is restored as `interrupted`, because its approvals and inputs no longer exist. |
 | `READ_TIMEOUT` | `30s` | Go HTTP server read timeout. |
 | `WRITE_TIMEOUT` | `1m` | Go HTTP server write timeout. |
 | `REQUEST_LOG_ENABLED` | `false` | Enable one structured log line per HTTP request. |
