@@ -3,7 +3,7 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    image: lobehub-gateway-go:latest
+    image: hardyone/lobehub-gateway:latest
     ports:
       - "8787:8787"
       - "8788:8788"
