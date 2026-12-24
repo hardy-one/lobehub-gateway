@@ -188,7 +188,10 @@ func (s *Server) handleOperations(w http.ResponseWriter, r *http.Request) {
 		s.handleStatus(w, r)
 		return
 	}
-
+	if path == "/api/operations/park" && r.Method != http.MethodPost {
+		writeText(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
 	if r.Method != http.MethodPost {
 		writeText(w, http.StatusNotFound, "404 page not found")
 		return
@@ -228,6 +231,8 @@ func (s *Server) handleOperations(w http.ResponseWriter, r *http.Request) {
 		s.handleToolExecute(w, r, body)
 	case "/api/operations/update-status":
 		s.handleUpdateStatus(w, r, body)
+	case "/api/operations/park":
+		s.handlePark(w, r, body)
 	default:
 		writeText(w, http.StatusNotFound, "404 page not found")
 	}
@@ -335,6 +340,15 @@ func (s *Server) handleUpdateStatus(w http.ResponseWriter, _ *http.Request, body
 		return
 	}
 	s.getOrCreateOperation(body.OperationID).updateStatus(body.Status, body.Summary)
+	writeJSON(w, http.StatusOK, map[string]any{"success": true})
+}
+
+func (s *Server) handlePark(w http.ResponseWriter, _ *http.Request, body operationHTTPBody) {
+	if body.ParkedUntil <= 0 {
+		writeText(w, http.StatusBadRequest, "Missing parkedUntil")
+		return
+	}
+	s.getOrCreateOperation(body.OperationID).park(time.UnixMilli(body.ParkedUntil), body.StepIndex)
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 

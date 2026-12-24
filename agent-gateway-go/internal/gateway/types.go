@@ -76,9 +76,12 @@ type operationHTTPBody struct {
 	Model       string             `json:"model,omitempty"`
 	Meta        *operationMeta     `json:"meta,omitempty"`
 	OperationID string             `json:"operationId,omitempty"`
+	ParkedUntil int64              `json:"parkedUntil,omitempty"`
 	Prompt      string             `json:"prompt,omitempty"`
 	Provider    string             `json:"provider,omitempty"`
+	Reason      string             `json:"reason,omitempty"`
 	Status      SessionStatus      `json:"status,omitempty"`
+	StepIndex   *int               `json:"stepIndex,omitempty"`
 	Summary     string             `json:"summary,omitempty"`
 	Timeout     int                `json:"timeout,omitempty"`
 	Tool        *toolCallInfo      `json:"tool,omitempty"`
