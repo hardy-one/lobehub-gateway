@@ -292,12 +292,16 @@ func (o *operation) handleAgentRuntimeEnd(event agentStreamEvent) {
 func (o *operation) handleSessionEnd(status SessionStatus, summary string) {
 	msg := map[string]any{"summary": summary, "type": "session_complete"}
 	o.mu.Lock()
+	// Allocate the terminal event id before persisting: the persisted
+	// event_counter must include the event that carries this status, or a
+	// crash before the async counter flush restores a counter one behind and
+	// reports gap=false for a cursor missing that terminal control event.
+	id := o.nextEventIDLocked()
 	o.record.Status = status
 	if o.server.stateStore != nil {
 		o.server.stateStore.flushCounter(o.record.OperationID, o.eventCounter)
 		o.server.stateStore.save(o.snapshotStateLocked())
 	}
-	id := o.nextEventIDLocked()
 	msg["id"] = id
 	payload := o.bufferLocked(id, msg)
 	connections := o.authenticatedConnectionsLocked()
@@ -311,12 +315,16 @@ func (o *operation) handleSessionEnd(status SessionStatus, summary string) {
 
 func (o *operation) updateStatus(status SessionStatus, summary string) {
 	o.mu.Lock()
+	// Allocate the status event id before persisting: the persisted
+	// event_counter must include the event that carries this status, or a
+	// crash before the async counter flush restores a counter one behind and
+	// reports gap=false for a cursor missing that terminal control event.
+	id := o.nextEventIDLocked()
 	o.record.Status = status
 	if o.server.stateStore != nil {
 		o.server.stateStore.flushCounter(o.record.OperationID, o.eventCounter)
 		o.server.stateStore.save(o.snapshotStateLocked())
 	}
-	id := o.nextEventIDLocked()
 	var msg map[string]any
 	if status == StatusCompleted {
 		msg = map[string]any{"id": id, "summary": summary, "type": "session_complete"}
