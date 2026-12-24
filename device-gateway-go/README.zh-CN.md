@@ -28,6 +28,8 @@
 
 所有 `/api/device/*` 接口都需要 `Authorization: Bearer <SERVICE_TOKEN>`，JSON 请求体必须包含 `userId`。设备 WebSocket 同样需要 `userId`，JWT 与 API Key 认证都必须与该用户一致。API Key（`tokenType: "apiKey"`）始终由 `LOBE_API_BASE_URL` 校验，auth 消息中的 `serverUrl` 会被忽略。不支持 Workspace 设备池及工作区 JWT 路由，额外的 `workspaceId` 字段不会改变设备路由。
 
+设备选择支持 `clientKinds` 硬过滤（按连接 `channel` 的客户端类型匹配，`desktop` 同时匹配 `desktop-dev`，`cli` 同时匹配 `cli-dev`），以及 `channel` 软偏好（优先选择同名在线连接，不存在时回退到默认分发优先级）。设备在线但没有连接匹配 `clientKinds` 时，接口返回 HTTP 503 及 `{"error":"NO_CAPABLE_CONNECTION","clientKinds":[...],"channels":[...],"success":false}`。缺失或为空的 `clientKinds` 不做过滤。
+
 工具调用在重连重发时保留同一 request ID，并绑定首次选定的设备与连接。首次发送后最多重发三次。等待时间为执行超时（默认 30 秒，最少 5 秒）加 45 秒恢复窗口。始终未成功投递时返回 `503 DEVICE_OFFLINE`；成功投递但未收到结果时返回 `504 TIMEOUT`。
 
 不实现设备隧道（LobeHub 的 alpha 实验功能）。工具调用恢复的等待时间可以超出通用 HTTP `WRITE_TIMEOUT`，反向代理需允许执行超时加 45 秒恢复窗口。

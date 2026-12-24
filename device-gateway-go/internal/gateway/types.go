@@ -47,6 +47,8 @@ type deviceHTTPBody struct {
 	AgentType       string          `json:"agentType,omitempty"`
 	API             json.RawMessage `json:"api,omitempty"`
 	CWD             string          `json:"cwd,omitempty"`
+	Channel         string          `json:"channel,omitempty"`
+	ClientKinds     []string        `json:"clientKinds,omitempty"`
 	DeviceID        string          `json:"deviceId,omitempty"`
 	JWT             string          `json:"jwt,omitempty"`
 	Method          string          `json:"method,omitempty"`
