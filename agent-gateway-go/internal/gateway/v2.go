@@ -414,6 +414,27 @@ func (s *Server) userHubConnections(userID string) []*hubConnection {
 	return connections
 }
 
+// notifyUsersChanged tells every v2 connection of each listed user that one
+// of that user's own topics changed. Connections without an operation
+// subscription receive it too: the user feed is independent of operation
+// subscriptions.
+func (s *Server) notifyUsersChanged(topic string, userIDs []string) {
+	message := map[string]any{"topic": topic, "type": "user_changed"}
+	seen := make(map[string]struct{}, len(userIDs))
+	for _, userID := range userIDs {
+		if userID == "" {
+			continue
+		}
+		if _, ok := seen[userID]; ok {
+			continue
+		}
+		seen[userID] = struct{}{}
+		for _, conn := range s.userHubConnections(userID) {
+			conn.writeJSONOrClose(message)
+		}
+	}
+}
+
 func (o *operation) currentEventCounter() int {
 	o.mu.RLock()
 	defer o.mu.RUnlock()

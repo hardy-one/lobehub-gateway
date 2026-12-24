@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -76,6 +77,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/admin/", func(w http.ResponseWriter, r *http.Request) {
 		writeText(w, http.StatusNotFound, "404 page not found")
 	})
+	mux.HandleFunc("POST /api/users/notify", s.withServiceAuth(s.handleUsersNotify))
 	mux.HandleFunc("/api/operations/", s.handleOperations)
 	return logRequests(mux, s.cfg.RequestLogging, s.log)
 }
@@ -369,6 +371,43 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	clientConnected, status := op.statusSnapshot()
 	writeJSON(w, http.StatusOK, map[string]any{"clientConnected": clientConnected, "status": status})
+}
+
+type usersNotifyBody struct {
+	Topic   string          `json:"topic"`
+	UserIDs json.RawMessage `json:"userIds"`
+}
+
+func (s *Server) handleUsersNotify(w http.ResponseWriter, r *http.Request) {
+	var body usersNotifyBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeText(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if body.Topic == "" {
+		writeText(w, http.StatusBadRequest, "Missing topic")
+		return
+	}
+	rawUserIDs := bytes.TrimSpace(body.UserIDs)
+	if len(rawUserIDs) == 0 || bytes.Equal(rawUserIDs, []byte("null")) {
+		writeText(w, http.StatusBadRequest, "Missing userIds")
+		return
+	}
+	var pointers []*string
+	if err := json.Unmarshal(rawUserIDs, &pointers); err != nil {
+		writeText(w, http.StatusBadRequest, "userIds must be an array of strings")
+		return
+	}
+	userIDs := make([]string, 0, len(pointers))
+	for _, id := range pointers {
+		if id == nil {
+			writeText(w, http.StatusBadRequest, "userIds must be an array of strings")
+			return
+		}
+		userIDs = append(userIDs, *id)
+	}
+	s.notifyUsersChanged(body.Topic, userIDs)
+	writeJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 
 func durationFromMS(ms int, fallback time.Duration) time.Duration {

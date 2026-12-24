@@ -36,8 +36,9 @@ The original Cloudflare Worker Agent Gateway remains the reference implementatio
 - `POST /api/operations/llm-cancel`
 - `POST /api/operations/llm-close`
 - `GET /api/operations/status?operationId={operationId}`
+- `POST /api/users/notify` broadcasts `{"type":"user_changed","topic":"<topic>"}` to every v2 WebSocket connection of each listed user.
 
-All `/api/operations/*` endpoints require `Authorization: Bearer <SERVICE_TOKEN>`. The `/ws` endpoint authenticates via the first WebSocket message, which carries either a JWT signed by the LobeHub Server (verified against `JWKS_PUBLIC_KEY`) or the shared service token.
+All `/api/operations/*` endpoints and `/api/users/notify` require `Authorization: Bearer <SERVICE_TOKEN>`. The `/ws` endpoint authenticates via the first WebSocket message, which carries either a JWT signed by the LobeHub Server (verified against `JWKS_PUBLIC_KEY`) or the shared service token.
 
 Protocol v2 authenticates during the `/v2/ws` upgrade. `token` is required; `tokenType` defaults to `jwt` and may be `apiKey`. API keys, on `/v2/ws` and in v1 `auth` messages alike, are verified against `LOBE_API_BASE_URL`; a client-supplied `serverUrl` is ignored. Authentication failures complete the WebSocket upgrade and immediately close it with code `4401` and reason `auth_expired` or `auth_failed`, allowing browser clients to distinguish refreshable credentials. A successful connection receives:
 

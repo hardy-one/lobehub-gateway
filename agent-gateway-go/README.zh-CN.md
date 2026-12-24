@@ -36,8 +36,9 @@
 - `POST /api/operations/llm-cancel`
 - `POST /api/operations/llm-close`
 - `GET /api/operations/status?operationId={operationId}`
+- `POST /api/users/notify` 向 `userIds` 中每个用户的所有 v2 WebSocket 连接广播 `{"type":"user_changed","topic":"<topic>"}`。
 
-所有 `/api/operations/*` 接口都要求 `Authorization: Bearer <SERVICE_TOKEN>`。`/ws` 通过首条 WebSocket 消息认证，消息可携带 LobeHub Server 签发的 JWT（用 `JWKS_PUBLIC_KEY` 校验），或携带共享的 service token。
+所有 `/api/operations/*` 与 `/api/users/notify` 接口都要求 `Authorization: Bearer <SERVICE_TOKEN>`。`/ws` 通过首条 WebSocket 消息认证，消息可携带 LobeHub Server 签发的 JWT（用 `JWKS_PUBLIC_KEY` 校验），或携带共享的 service token。
 
 v2 协议在 `/v2/ws` upgrade 时完成认证。`token` 必填；`tokenType` 默认为 `jwt`，也可设为 `apiKey`。无论是 `/v2/ws` 还是 v1 的 `auth` 消息，API Key 都由 `LOBE_API_BASE_URL` 校验，客户端提供的 `serverUrl` 会被忽略。认证失败时仍先完成 WebSocket upgrade，再立即以 `4401` 和 `auth_expired` 或 `auth_failed` 原因关闭，使浏览器客户端可以判断是否刷新凭据。连接成功后首先收到：
 
