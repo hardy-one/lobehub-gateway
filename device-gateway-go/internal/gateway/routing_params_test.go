@@ -598,3 +598,47 @@ func TestDeviceRoutingWorkspaceIDDoesNotFilterPersonalPool(t *testing.T) {
 		t.Fatalf("workspaceId WS query must still register in the personal user hub: %d %#v", status.status, status.body)
 	}
 }
+
+func TestDeviceRoutingUnknownChannelFallback(t *testing.T) {
+	serverURL := newRoutingTestServer(t).URL
+
+	t.Run("matched known channel beats unknown-channel fallback", func(t *testing.T) {
+		clients := connectRoutingClients(t, serverURL, "u1", "d1", "", "desktop")
+		unknown, desktop := clients[0], clients[1]
+		resCh := startRoutingPOST(serverURL+"/api/device/rpc", `{
+			"userId":"u1","deviceId":"d1","clientKinds":["desktop"],"method":"getAppUpdateState","timeout":500
+		}`)
+		got, _, res := runRoutingRequest(t, clients, resCh, time.Second)
+		if got != desktop || res.status != http.StatusOK {
+			t.Fatalf("matched desktop should win over unknown channel: got=%v status=%d %s", got, res.status, res.text)
+		}
+		expectNoRoutingDelivery(t, unknown, 50*time.Millisecond)
+	})
+
+	t.Run("empty channel is fallback when no known channel matches", func(t *testing.T) {
+		clients := connectRoutingClients(t, serverURL, "u1", "d1", "cli", "")
+		cli, unknown := clients[0], clients[1]
+		resCh := startRoutingPOST(serverURL+"/api/device/rpc", `{
+			"userId":"u1","deviceId":"d1","clientKinds":["desktop"],"method":"getAppUpdateState","timeout":500
+		}`)
+		got, _, res := runRoutingRequest(t, clients, resCh, time.Second)
+		if got != unknown || res.status != http.StatusOK {
+			t.Fatalf("empty channel should be used as fallback: got=%v status=%d %s", got, res.status, res.text)
+		}
+		expectNoRoutingDelivery(t, cli, 50*time.Millisecond)
+	})
+
+	t.Run("non-standard channel is fallback on tool call", func(t *testing.T) {
+		clients := connectRoutingClients(t, serverURL, "u1", "d1", "cli", "phone")
+		cli, phone := clients[0], clients[1]
+		resCh := startRoutingPOST(serverURL+"/api/device/tool-call", `{
+			"userId":"u1","deviceId":"d1","clientKinds":["desktop"],"timeout":5000,
+			"toolCall":{"identifier":"builtin","apiName":"echo","arguments":"{}"}
+		}`)
+		got, _, res := runRoutingRequest(t, clients, resCh, time.Second)
+		if got != phone || res.status != http.StatusOK || res.body["content"] != "from phone" {
+			t.Fatalf("non-standard channel should be used as fallback: got=%v status=%d %s", got, res.status, res.text)
+		}
+		expectNoRoutingDelivery(t, cli, 50*time.Millisecond)
+	})
+}

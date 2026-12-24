@@ -150,15 +150,26 @@ func (h *hub) devices() []GatewayDevice {
 
 func (h *hub) target(deviceID, preferredChannel string, clientKinds []string) *connection {
 	connections := h.authenticatedConnections()
-	candidates := make([]*connection, 0, len(connections))
+	matched := make([]*connection, 0, len(connections))
+	fallback := make([]*connection, 0)
 	for _, conn := range connections {
 		if deviceID != "" && conn.att.DeviceID != deviceID {
 			continue
 		}
-		if len(clientKinds) > 0 && !channelMatchesClientKinds(conn.att.Channel, clientKinds) {
+		if len(clientKinds) == 0 || channelMatchesClientKinds(conn.att.Channel, clientKinds) {
+			matched = append(matched, conn)
 			continue
 		}
-		candidates = append(candidates, conn)
+		// Connections whose channel is missing or not a standard client kind
+		// cannot prove a mismatch, so they remain dispatch candidates when no
+		// known channel satisfies the requested clientKinds.
+		if channelClientKind(conn.att.Channel) == "" {
+			fallback = append(fallback, conn)
+		}
+	}
+	candidates := matched
+	if len(candidates) == 0 {
+		candidates = fallback
 	}
 	if len(candidates) == 0 {
 		return nil
