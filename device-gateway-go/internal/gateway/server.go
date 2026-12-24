@@ -193,10 +193,11 @@ func (s *Server) handleDevices(w http.ResponseWriter, _ *http.Request, body devi
 	writeJSON(w, http.StatusOK, map[string]any{"devices": s.hub(body.UserID).devices()})
 }
 
-func (s *Server) handleToolCall(w http.ResponseWriter, _ *http.Request, body deviceHTTPBody) {
+func (s *Server) handleToolCall(w http.ResponseWriter, r *http.Request, body deviceHTTPBody) {
 	h := s.hub(body.UserID)
 	timeout := normalizeToolCallTimeout(body.Timeout)
 	if _, noCapableChannels := s.resolveTarget(h, body); noCapableChannels != nil {
+		s.logDispatchFailure(r, body, "", http.StatusServiceUnavailable, "NO_CAPABLE_CONNECTION", timeout)
 		writeNoCapableConnection(w, body.ClientKinds, noCapableChannels)
 		return
 	}
@@ -219,28 +220,33 @@ func (s *Server) handleToolCall(w http.ResponseWriter, _ *http.Request, body dev
 	case dispatchOK:
 		writeMergedResult(w, http.StatusOK, true, msg.Result)
 	case dispatchTimeout:
+		s.logDispatchFailure(r, body, requestID, http.StatusGatewayTimeout, "TIMEOUT", timeout+toolCallRecoveryWindow)
 		writeJSON(w, http.StatusGatewayTimeout, map[string]any{"content": "工具调用超时（" + formatSeconds(timeout) + "s）", "error": "TIMEOUT", "success": false})
 	case dispatchOffline:
+		s.logDispatchFailure(r, body, requestID, http.StatusServiceUnavailable, "DEVICE_OFFLINE", timeout+toolCallRecoveryWindow)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"content": "桌面设备不在线", "error": "DEVICE_OFFLINE", "success": false})
 	}
 }
 
-func (s *Server) handleSystemInfo(w http.ResponseWriter, _ *http.Request, body deviceHTTPBody) {
+func (s *Server) handleSystemInfo(w http.ResponseWriter, r *http.Request, body deviceHTTPBody) {
 	h := s.hub(body.UserID)
 	if len(h.authenticatedConnections()) == 0 {
+		s.logDispatchFailure(r, body, "", http.StatusServiceUnavailable, "DEVICE_OFFLINE", 0)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_OFFLINE", "success": false})
 		return
 	}
+	timeout := timeoutOrDefault(body.Timeout, defaultSystemInfoTimeout)
 	target, noCapableChannels := s.resolveTarget(h, body)
 	if target == nil {
 		if noCapableChannels != nil {
+			s.logDispatchFailure(r, body, "", http.StatusServiceUnavailable, "NO_CAPABLE_CONNECTION", timeout)
 			writeNoCapableConnection(w, body.ClientKinds, noCapableChannels)
 			return
 		}
+		s.logDispatchFailure(r, body, "", http.StatusServiceUnavailable, "DEVICE_NOT_FOUND", 0)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_NOT_FOUND", "success": false})
 		return
 	}
-	timeout := timeoutOrDefault(body.Timeout, defaultSystemInfoTimeout)
 	requestID := randomID()
 
 	msg, status := h.dispatch(target, requestID, timeout, map[string]any{"requestId": requestID, "type": "system_info_request"})
@@ -248,32 +254,37 @@ func (s *Server) handleSystemInfo(w http.ResponseWriter, _ *http.Request, body d
 	case dispatchOK:
 		writeMergedResult(w, http.StatusOK, true, msg.Result)
 	case dispatchTimeout:
+		s.logDispatchFailure(r, body, requestID, http.StatusGatewayTimeout, "TIMEOUT", timeout)
 		writeJSON(w, http.StatusGatewayTimeout, map[string]any{"error": "TIMEOUT", "success": false})
 	case dispatchOffline:
+		s.logDispatchFailure(r, body, requestID, http.StatusServiceUnavailable, "DEVICE_OFFLINE", timeout)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_OFFLINE", "success": false})
 	}
 }
 
-func (s *Server) handleRPC(w http.ResponseWriter, _ *http.Request, body deviceHTTPBody) {
+func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request, body deviceHTTPBody) {
 	if strings.TrimSpace(body.Method) == "" {
 		writeText(w, http.StatusBadRequest, "Missing method")
 		return
 	}
 	h := s.hub(body.UserID)
 	if len(h.authenticatedConnections()) == 0 {
+		s.logDispatchFailure(r, body, "", http.StatusServiceUnavailable, "DEVICE_OFFLINE", 0)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_OFFLINE", "success": false})
 		return
 	}
+	timeout := timeoutOrDefault(body.Timeout, defaultDeviceRPCTimeout)
 	target, noCapableChannels := s.resolveTarget(h, body)
 	if target == nil {
 		if noCapableChannels != nil {
+			s.logDispatchFailure(r, body, "", http.StatusServiceUnavailable, "NO_CAPABLE_CONNECTION", timeout)
 			writeNoCapableConnection(w, body.ClientKinds, noCapableChannels)
 			return
 		}
+		s.logDispatchFailure(r, body, "", http.StatusServiceUnavailable, "DEVICE_NOT_FOUND", 0)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_NOT_FOUND", "success": false})
 		return
 	}
-	timeout := timeoutOrDefault(body.Timeout, defaultDeviceRPCTimeout)
 	requestID := randomID()
 
 	request := map[string]any{
@@ -291,28 +302,33 @@ func (s *Server) handleRPC(w http.ResponseWriter, _ *http.Request, body deviceHT
 	case dispatchOK:
 		writeRawResult(w, http.StatusOK, msg.Result)
 	case dispatchTimeout:
+		s.logDispatchFailure(r, body, requestID, http.StatusGatewayTimeout, "TIMEOUT", timeout)
 		writeJSON(w, http.StatusGatewayTimeout, map[string]any{"error": "TIMEOUT", "success": false})
 	case dispatchOffline:
+		s.logDispatchFailure(r, body, requestID, http.StatusServiceUnavailable, "DEVICE_OFFLINE", timeout)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_OFFLINE", "success": false})
 	}
 }
 
-func (s *Server) handleMessageAPI(w http.ResponseWriter, _ *http.Request, body deviceHTTPBody) {
+func (s *Server) handleMessageAPI(w http.ResponseWriter, r *http.Request, body deviceHTTPBody) {
 	h := s.hub(body.UserID)
 	if len(h.authenticatedConnections()) == 0 {
+		s.logDispatchFailure(r, body, "", http.StatusServiceUnavailable, "DEVICE_OFFLINE", 0)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"content": "桌面设备不在线", "error": "DEVICE_OFFLINE", "success": false})
 		return
 	}
+	timeout := timeoutOrDefault(body.Timeout, defaultDeviceMessageTimeout)
 	target, noCapableChannels := s.resolveTarget(h, body)
 	if target == nil {
 		if noCapableChannels != nil {
+			s.logDispatchFailure(r, body, "", http.StatusServiceUnavailable, "NO_CAPABLE_CONNECTION", timeout)
 			writeNoCapableConnection(w, body.ClientKinds, noCapableChannels)
 			return
 		}
+		s.logDispatchFailure(r, body, "", http.StatusServiceUnavailable, "DEVICE_NOT_FOUND", 0)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_NOT_FOUND", "success": false})
 		return
 	}
-	timeout := timeoutOrDefault(body.Timeout, defaultDeviceMessageTimeout)
 	requestID := randomID()
 
 	request := map[string]any{
@@ -328,32 +344,37 @@ func (s *Server) handleMessageAPI(w http.ResponseWriter, _ *http.Request, body d
 	case dispatchOK:
 		writeMergedResult(w, http.StatusOK, true, msg.Result)
 	case dispatchTimeout:
+		s.logDispatchFailure(r, body, requestID, http.StatusGatewayTimeout, "TIMEOUT", timeout)
 		writeJSON(w, http.StatusGatewayTimeout, map[string]any{"content": "消息 API 调用超时（" + formatSeconds(timeout) + "s）", "error": "TIMEOUT", "success": false})
 	case dispatchOffline:
+		s.logDispatchFailure(r, body, requestID, http.StatusServiceUnavailable, "DEVICE_OFFLINE", timeout)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"content": "桌面设备不在线", "error": "DEVICE_OFFLINE", "success": false})
 	}
 }
 
-func (s *Server) handleAgentRun(w http.ResponseWriter, _ *http.Request, body deviceHTTPBody) {
+func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request, body deviceHTTPBody) {
 	if strings.TrimSpace(body.OperationID) == "" {
 		writeText(w, http.StatusBadRequest, "Missing operationId")
 		return
 	}
 	h := s.hub(body.UserID)
 	if len(h.authenticatedConnections()) == 0 {
+		s.logDispatchFailure(r, body, "", http.StatusServiceUnavailable, "DEVICE_OFFLINE", 0)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_OFFLINE", "success": false})
 		return
 	}
+	timeout := timeoutOrDefault(body.Timeout, defaultAgentRunTimeout)
 	target, noCapableChannels := s.resolveTarget(h, body)
 	if target == nil {
 		if noCapableChannels != nil {
+			s.logDispatchFailure(r, body, "", http.StatusServiceUnavailable, "NO_CAPABLE_CONNECTION", timeout)
 			writeNoCapableConnection(w, body.ClientKinds, noCapableChannels)
 			return
 		}
+		s.logDispatchFailure(r, body, "", http.StatusServiceUnavailable, "DEVICE_NOT_FOUND", 0)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_NOT_FOUND", "success": false})
 		return
 	}
-	timeout := timeoutOrDefault(body.Timeout, defaultAgentRunTimeout)
 	key := body.OperationID
 
 	// Forward the request body verbatim minus deviceId/timeout, mirroring the
@@ -375,15 +396,40 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, _ *http.Request, body dev
 	case dispatchOK:
 		if result.Status == "rejected" {
 			errorText := defaultString(result.Reason, "DEVICE_REJECTED")
+			s.logDispatchFailure(r, body, "", http.StatusUnprocessableEntity, "DEVICE_REJECTED", timeout)
 			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": errorText, "success": false})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"success": true})
 	case dispatchTimeout:
+		s.logDispatchFailure(r, body, "", http.StatusGatewayTimeout, "TIMEOUT", timeout)
 		writeJSON(w, http.StatusGatewayTimeout, map[string]any{"error": "TIMEOUT", "success": false})
 	case dispatchOffline:
+		s.logDispatchFailure(r, body, "", http.StatusServiceUnavailable, "DEVICE_OFFLINE", timeout)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_OFFLINE", "success": false})
 	}
+}
+
+// logDispatchFailure records only routing identifiers and the failure reason.
+// Request bodies, tool arguments, RPC params, and authorization headers are
+// deliberately never logged.
+func (s *Server) logDispatchFailure(r *http.Request, body deviceHTTPBody, requestID string, status int, reason string, timeout time.Duration) {
+	attrs := []any{
+		"path", r.URL.Path,
+		"status", status,
+		"error", reason,
+		"deviceId", body.DeviceID,
+	}
+	if body.OperationID != "" {
+		attrs = append(attrs, "operationId", body.OperationID)
+	}
+	if requestID != "" {
+		attrs = append(attrs, "requestId", requestID)
+	}
+	if timeout > 0 {
+		attrs = append(attrs, "timeoutMs", timeout.Milliseconds())
+	}
+	s.log.Warn("device dispatch failed", attrs...)
 }
 
 // agentRunRequestPayload builds the `agent_run_request` WebSocket payload by

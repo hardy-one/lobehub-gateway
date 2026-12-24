@@ -172,6 +172,46 @@ func TestRequestLoggingFailure(t *testing.T) {
 	)
 }
 
+func TestRequestLoggingRedactsSecrets(t *testing.T) {
+	logs, logger := withCapturedLogs(t)
+
+	ts := testAgentServer(logger)
+	defer ts.Close()
+
+	req, err := http.NewRequest(
+		http.MethodPost,
+		ts.URL+"/api/operations/init?operationId=op-1&token=query-secret",
+		strings.NewReader(`{"token":"body-secret"}`),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer service-token")
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", resp.StatusCode)
+	}
+	waitForLog(t, logs,
+		`"msg":"request failed"`,
+		`"path":"/api/operations/init"`,
+		`"query":"operationId=op-1&token=REDACTED"`,
+		`"status":400`,
+	)
+	out := logs.String()
+	for _, secret := range []string{"query-secret", "body-secret", "service-token", "Bearer", "Authorization"} {
+		if strings.Contains(out, secret) {
+			t.Fatalf("request log leaked %q:\n%s", secret, out)
+		}
+	}
+}
+
 func TestRequestLoggingDisabledByDefault(t *testing.T) {
 	logs, logger := withCapturedLogs(t)
 
