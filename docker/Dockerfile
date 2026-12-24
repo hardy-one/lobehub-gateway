@@ -23,4 +23,6 @@ RUN adduser -D -H -u 10001 appuser \
 USER appuser
 EXPOSE 8787 8788 8789 8790 8791
 COPY --from=builder /out/gateway /usr/local/bin/gateway
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD wget -q -O /dev/null http://127.0.0.1:${AGENT_PORT:-8787}/health || exit 1
 ENTRYPOINT ["gateway"]

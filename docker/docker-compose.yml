@@ -53,6 +53,12 @@ services:
       MESSENGER_LINQ_NUMBERS: ${MESSENGER_LINQ_NUMBERS:-}
       MESSENGER_LINQ_ENABLED: ${MESSENGER_LINQ_ENABLED:-}
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:$${AGENT_PORT:-8787}/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     volumes:
       # Required: without a named volume the SQLite file lives in the
       # container layer and operation state is lost on recreate.

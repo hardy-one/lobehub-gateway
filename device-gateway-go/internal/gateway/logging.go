@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -100,6 +101,41 @@ func newRequestID() string {
 	return hex.EncodeToString(buf)
 }
 
+// redactQuery keeps non-sensitive request parameters useful for diagnosis
+// while hiding credentials that clients may place in the query string.
+func redactQuery(rawQuery string) string {
+	if rawQuery == "" {
+		return ""
+	}
+	values, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return "REDACTED"
+	}
+	for key, items := range values {
+		if !isSensitiveQueryKey(key) {
+			continue
+		}
+		for i := range items {
+			items[i] = "REDACTED"
+		}
+		values[key] = items
+	}
+	return values.Encode()
+}
+
+func isSensitiveQueryKey(key string) bool {
+	normalized := strings.NewReplacer("_", "", "-", "").Replace(strings.ToLower(key))
+	if normalized == "tokentype" {
+		return false
+	}
+	for _, marker := range []string{"token", "secret", "password", "apikey", "authorization", "credential", "jwt"} {
+		if strings.Contains(normalized, marker) {
+			return true
+		}
+	}
+	return normalized == "key"
+}
+
 // logRequests emits one structured log line per received request with the
 // source address, client details, route, outcome, and timing when enabled.
 // It always sets X-Request-Id so callers can correlate responses even when
@@ -125,7 +161,7 @@ func logRequests(next http.Handler, enabled bool, log *slog.Logger) http.Handler
 			"request_id", requestID,
 			"method", r.Method,
 			"path", r.URL.Path,
-			"query", r.URL.RawQuery,
+			"query", redactQuery(r.URL.RawQuery),
 			"remote", clientIP(r),
 			"user_agent", r.UserAgent(),
 			"referer", r.Referer(),
