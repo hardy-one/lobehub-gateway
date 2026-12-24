@@ -196,6 +196,10 @@ func (s *Server) handleDevices(w http.ResponseWriter, _ *http.Request, body devi
 func (s *Server) handleToolCall(w http.ResponseWriter, _ *http.Request, body deviceHTTPBody) {
 	h := s.hub(body.UserID)
 	timeout := normalizeToolCallTimeout(body.Timeout)
+	if _, noCapableChannels := s.resolveTarget(h, body); noCapableChannels != nil {
+		writeNoCapableConnection(w, body.ClientKinds, noCapableChannels)
+		return
+	}
 	// Recovery can outlast the HTTP server's default write timeout.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + toolCallRecoveryWindow + 5*time.Second))
 	requestID := randomID()
@@ -210,7 +214,7 @@ func (s *Server) handleToolCall(w http.ResponseWriter, _ *http.Request, body dev
 		request["operationId"] = body.OperationID
 	}
 
-	msg, status := h.dispatchToolCall(body.DeviceID, requestID, timeout+toolCallRecoveryWindow, request)
+	msg, status := h.dispatchToolCall(body.DeviceID, body.Channel, body.ClientKinds, requestID, timeout+toolCallRecoveryWindow, request)
 	switch status {
 	case dispatchOK:
 		writeMergedResult(w, http.StatusOK, true, msg.Result)
@@ -227,8 +231,12 @@ func (s *Server) handleSystemInfo(w http.ResponseWriter, _ *http.Request, body d
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_OFFLINE", "success": false})
 		return
 	}
-	target := h.target(body.DeviceID)
+	target, noCapableChannels := s.resolveTarget(h, body)
 	if target == nil {
+		if noCapableChannels != nil {
+			writeNoCapableConnection(w, body.ClientKinds, noCapableChannels)
+			return
+		}
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_NOT_FOUND", "success": false})
 		return
 	}
@@ -256,8 +264,12 @@ func (s *Server) handleRPC(w http.ResponseWriter, _ *http.Request, body deviceHT
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_OFFLINE", "success": false})
 		return
 	}
-	target := h.target(body.DeviceID)
+	target, noCapableChannels := s.resolveTarget(h, body)
 	if target == nil {
+		if noCapableChannels != nil {
+			writeNoCapableConnection(w, body.ClientKinds, noCapableChannels)
+			return
+		}
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_NOT_FOUND", "success": false})
 		return
 	}
@@ -291,8 +303,12 @@ func (s *Server) handleMessageAPI(w http.ResponseWriter, _ *http.Request, body d
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"content": "桌面设备不在线", "error": "DEVICE_OFFLINE", "success": false})
 		return
 	}
-	target := h.target(body.DeviceID)
+	target, noCapableChannels := s.resolveTarget(h, body)
 	if target == nil {
+		if noCapableChannels != nil {
+			writeNoCapableConnection(w, body.ClientKinds, noCapableChannels)
+			return
+		}
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_NOT_FOUND", "success": false})
 		return
 	}
@@ -328,8 +344,12 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, _ *http.Request, body dev
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_OFFLINE", "success": false})
 		return
 	}
-	target := h.target(body.DeviceID)
+	target, noCapableChannels := s.resolveTarget(h, body)
 	if target == nil {
+		if noCapableChannels != nil {
+			writeNoCapableConnection(w, body.ClientKinds, noCapableChannels)
+			return
+		}
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "DEVICE_NOT_FOUND", "success": false})
 		return
 	}
@@ -419,6 +439,25 @@ func writeRawResult(w http.ResponseWriter, status int, result json.RawMessage) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = w.Write(result)
+}
+
+func (s *Server) resolveTarget(h *hub, body deviceHTTPBody) (*connection, []string) {
+	if target := h.target(body.DeviceID, body.Channel, body.ClientKinds); target != nil {
+		return target, nil
+	}
+	if len(body.ClientKinds) > 0 && h.hasDeviceConnection(body.DeviceID) {
+		return nil, h.connectedChannels(body.DeviceID)
+	}
+	return nil, nil
+}
+
+func writeNoCapableConnection(w http.ResponseWriter, clientKinds []string, channels []string) {
+	writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+		"channels":    channels,
+		"clientKinds": clientKinds,
+		"error":       "NO_CAPABLE_CONNECTION",
+		"success":     false,
+	})
 }
 
 func timeoutOrDefault(ms int, fallback time.Duration) time.Duration {

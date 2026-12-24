@@ -51,7 +51,10 @@ func TestToolCallReconnectKeepsRequestAndConnectionIdentity(t *testing.T) {
 	result := make(chan dispatchStatus, 1)
 	h := s.hub("u1")
 	payload := map[string]any{"type": "tool_call_request", "requestId": "stable-id", "toolCall": map[string]any{"apiName": "echo"}}
-	go func() { _, status := h.dispatchToolCall("d1", "stable-id", 2*time.Second, payload); result <- status }()
+	go func() {
+		_, status := h.dispatchToolCall("d1", "", nil, "stable-id", 2*time.Second, payload)
+		result <- status
+	}()
 	first := ws.readJSON(t)
 	ws.close()
 	other := connect("/ws?userId=u1&deviceId=d1&connectionId=desktop-1&channel=desktop")
@@ -80,7 +83,7 @@ func mustJSON(t *testing.T, v any) []byte {
 
 func TestToolCallWaitsForInitiallyOfflineDevice(t *testing.T) {
 	h := newHub("u1")
-	_, status := h.dispatchToolCall("d1", "missing", 15*time.Millisecond, map[string]any{"type": "tool_call_request"})
+	_, status := h.dispatchToolCall("d1", "", nil, "missing", 15*time.Millisecond, map[string]any{"type": "tool_call_request"})
 	if status != dispatchOffline {
 		t.Fatalf("want offline after recovery, got %v", status)
 	}

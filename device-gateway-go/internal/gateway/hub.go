@@ -3,6 +3,7 @@ package gateway
 import (
 	"errors"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -147,21 +148,89 @@ func (h *hub) devices() []GatewayDevice {
 	return devices
 }
 
-func (h *hub) target(deviceID string) *connection {
+func (h *hub) target(deviceID, preferredChannel string, clientKinds []string) *connection {
 	connections := h.authenticatedConnections()
 	candidates := make([]*connection, 0, len(connections))
 	for _, conn := range connections {
-		if deviceID == "" || conn.att.DeviceID == deviceID {
-			candidates = append(candidates, conn)
+		if deviceID != "" && conn.att.DeviceID != deviceID {
+			continue
 		}
+		if len(clientKinds) > 0 && !channelMatchesClientKinds(conn.att.Channel, clientKinds) {
+			continue
+		}
+		candidates = append(candidates, conn)
 	}
 	if len(candidates) == 0 {
 		return nil
+	}
+	if preferredChannel != "" {
+		preferred := make([]*connection, 0, len(candidates))
+		for _, conn := range candidates {
+			if conn.att.Channel == preferredChannel {
+				preferred = append(preferred, conn)
+			}
+		}
+		if len(preferred) > 0 {
+			candidates = preferred
+		}
 	}
 	sort.SliceStable(candidates, func(i, j int) bool {
 		return byDispatchPriority(candidates[i].att, candidates[j].att) < 0
 	})
 	return candidates[0]
+}
+
+func (h *hub) connectedChannels(deviceID string) []string {
+	seen := map[string]struct{}{}
+	channels := make([]string, 0)
+	for _, conn := range h.authenticatedConnections() {
+		if deviceID != "" && conn.att.DeviceID != deviceID {
+			continue
+		}
+		if conn.att.Channel == "" {
+			continue
+		}
+		if _, ok := seen[conn.att.Channel]; ok {
+			continue
+		}
+		seen[conn.att.Channel] = struct{}{}
+		channels = append(channels, conn.att.Channel)
+	}
+	sort.Strings(channels)
+	return channels
+}
+
+func (h *hub) hasDeviceConnection(deviceID string) bool {
+	for _, conn := range h.authenticatedConnections() {
+		if deviceID == "" || conn.att.DeviceID == deviceID {
+			return true
+		}
+	}
+	return false
+}
+
+func channelMatchesClientKinds(channel string, clientKinds []string) bool {
+	kind := channelClientKind(channel)
+	if kind == "" {
+		return false
+	}
+	for _, candidate := range clientKinds {
+		if candidate == kind {
+			return true
+		}
+	}
+	return false
+}
+
+func channelClientKind(channel string) string {
+	switch {
+	case channel == "cli" || strings.HasPrefix(channel, "cli-"):
+		return "cli"
+	case channel == "desktop" || strings.HasPrefix(channel, "desktop-"):
+		return "desktop"
+	default:
+		return ""
+	}
 }
 
 func byDispatchPriority(a DeviceAttachment, b DeviceAttachment) int {
@@ -273,7 +342,7 @@ func (h *hub) retryPending(conn *connection) {
 	}
 }
 
-func (h *hub) dispatchToolCall(deviceID, key string, timeout time.Duration, payload map[string]any) (rpcEnvelope, dispatchStatus) {
+func (h *hub) dispatchToolCall(deviceID, preferredChannel string, clientKinds []string, key string, timeout time.Duration, payload map[string]any) (rpcEnvelope, dispatchStatus) {
 	result := make(chan rpcEnvelope, 1)
 	expired := make(chan struct{}, 1)
 	var mu sync.Mutex
@@ -291,7 +360,7 @@ func (h *hub) dispatchToolCall(deviceID, key string, timeout time.Duration, payl
 		if bound != nil && trigger != nil && (trigger.att.DeviceID != bound.att.DeviceID || trigger.att.ConnectionID != bound.att.ConnectionID) {
 			return
 		}
-		target := h.target(deviceID)
+		target := h.target(deviceID, preferredChannel, clientKinds)
 		if bound != nil {
 			target = nil
 			for _, c := range h.authenticatedConnections() {

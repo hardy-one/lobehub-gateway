@@ -28,6 +28,8 @@ The original Cloudflare Worker Device Gateway remains the reference implementati
 
 All `/api/device/*` endpoints require `Authorization: Bearer <SERVICE_TOKEN>` and a JSON body containing `userId`. Device WebSockets also require `userId`; JWT and API key authentication must match that user. API keys (`tokenType: "apiKey"`) are verified against `LOBE_API_BASE_URL`; a `serverUrl` in the auth message is ignored. Workspace device pools and workspace JWT routing are not supported. Additional `workspaceId` fields do not change device routing.
 
+Device selection honors `clientKinds` as a hard filter on the connection's channel kind (`desktop` also matches `desktop-dev`, `cli` also matches `cli-dev`) and `channel` as a soft preference for an exact live channel, falling back to normal dispatch priority when that channel is absent. When a device is online but no connection matches `clientKinds`, the API returns HTTP 503 with `{"error":"NO_CAPABLE_CONNECTION","clientKinds":[...],"channels":[...],"success":false}`. Missing or empty `clientKinds` applies no filter.
+
 Tool calls keep one request ID across reconnects, bind to the initially selected device and connection, and allow at most three retransmissions after the first attempt. A call waits for its execution timeout (default 30 seconds, minimum 5 seconds) plus a 45-second recovery window. If no delivery succeeds it returns `503 DEVICE_OFFLINE`; a delivered call without a result returns `504 TIMEOUT`.
 
 Device tunnels (the LobeHub alpha experiment) are not implemented. Tool-call recovery can exceed the generic HTTP `WRITE_TIMEOUT`; reverse proxies must allow the execution timeout plus the 45-second recovery window.

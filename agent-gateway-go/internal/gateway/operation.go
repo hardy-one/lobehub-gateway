@@ -56,6 +56,8 @@ type operation struct {
 	lastEventAt      time.Time
 	lastEventTyp     string
 	mu               sync.RWMutex
+	parkStepIndex    *int
+	parkedUntil      time.Time
 	pendingConf      map[string]pendingConfirmation
 	pendingInput     map[string]pendingInput
 	record           operationRecord
@@ -167,6 +169,7 @@ func (o *operation) init(operationID string, userID string, meta *operationMeta)
 	o.lastEventAt = time.Now()
 	o.lastEventTyp = "operation_init"
 	o.startedAt = o.record.CreatedAt
+	o.clearParkLocked()
 	o.scheduleWatchdogLocked()
 	connections := make([]*operationConnection, 0, len(o.connections))
 	for conn := range o.connections {
@@ -238,6 +241,7 @@ func (o *operation) pushEvent(event agentStreamEvent) {
 	payload := o.bufferLocked(id, msg)
 	o.lastEventAt = time.Now()
 	o.lastEventTyp = event.Type
+	o.observeEventForParkLocked(event)
 	o.scheduleWatchdogLocked()
 	connections := o.authenticatedConnectionsLocked()
 	o.queueHubEventLocked(msg)
@@ -265,6 +269,7 @@ func (o *operation) broadcastToolExecute(event agentStreamEvent) {
 	payload := o.bufferLocked(id, msg)
 	o.lastEventAt = time.Now()
 	o.lastEventTyp = event.Type
+	o.observeEventForParkLocked(event)
 	o.scheduleWatchdogLocked()
 	connections := o.authenticatedConnectionsLocked()
 	o.queueHubEventLocked(msg)
@@ -292,12 +297,16 @@ func (o *operation) handleAgentRuntimeEnd(event agentStreamEvent) {
 func (o *operation) handleSessionEnd(status SessionStatus, summary string) {
 	msg := map[string]any{"summary": summary, "type": "session_complete"}
 	o.mu.Lock()
+	// Allocate the terminal event id before persisting: the persisted
+	// event_counter must include the event that carries this status, or a
+	// crash before the async counter flush restores a counter one behind and
+	// reports gap=false for a cursor missing that terminal control event.
+	id := o.nextEventIDLocked()
 	o.record.Status = status
 	if o.server.stateStore != nil {
 		o.server.stateStore.flushCounter(o.record.OperationID, o.eventCounter)
 		o.server.stateStore.save(o.snapshotStateLocked())
 	}
-	id := o.nextEventIDLocked()
 	msg["id"] = id
 	payload := o.bufferLocked(id, msg)
 	connections := o.authenticatedConnectionsLocked()
@@ -311,12 +320,16 @@ func (o *operation) handleSessionEnd(status SessionStatus, summary string) {
 
 func (o *operation) updateStatus(status SessionStatus, summary string) {
 	o.mu.Lock()
+	// Allocate the status event id before persisting: the persisted
+	// event_counter must include the event that carries this status, or a
+	// crash before the async counter flush restores a counter one behind and
+	// reports gap=false for a cursor missing that terminal control event.
+	id := o.nextEventIDLocked()
 	o.record.Status = status
 	if o.server.stateStore != nil {
 		o.server.stateStore.flushCounter(o.record.OperationID, o.eventCounter)
 		o.server.stateStore.save(o.snapshotStateLocked())
 	}
-	id := o.nextEventIDLocked()
 	var msg map[string]any
 	if status == StatusCompleted {
 		msg = map[string]any{"id": id, "summary": summary, "type": "session_complete"}
@@ -649,12 +662,53 @@ func (o *operation) authenticatedConnectionsLocked() []*operationConnection {
 	return connections
 }
 
+func (o *operation) park(parkedUntil time.Time, stepIndex *int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.expired || isTerminalStatus(o.record.Status) {
+		return
+	}
+	if !parkedUntil.After(time.Now()) {
+		return
+	}
+	o.parkedUntil = parkedUntil
+	o.parkStepIndex = nil
+	if stepIndex != nil {
+		value := *stepIndex
+		o.parkStepIndex = &value
+	}
+	o.scheduleWatchdogLocked()
+}
+
+func (o *operation) clearParkLocked() {
+	o.parkedUntil = time.Time{}
+	o.parkStepIndex = nil
+}
+
+func (o *operation) observeEventForParkLocked(event agentStreamEvent) {
+	if o.parkedUntil.IsZero() {
+		return
+	}
+	if o.parkStepIndex == nil || event.StepIndex > *o.parkStepIndex {
+		o.clearParkLocked()
+	}
+}
+
+// watchdogDueLocked is the effective inactivity deadline: the regular
+// watchdog window, extended to parkedUntil while a park is active.
+func (o *operation) watchdogDueLocked() time.Time {
+	due := o.lastEventAt.Add(o.watchdogTimeoutLocked())
+	if o.parkedUntil.After(due) {
+		return o.parkedUntil
+	}
+	return due
+}
+
 func (o *operation) scheduleWatchdogLocked() {
 	if o.lastEventAt.IsZero() || isTerminalStatus(o.record.Status) {
 		return
 	}
-	timeout := o.watchdogTimeoutLocked()
-	due := o.lastEventAt.Add(timeout)
+	due := o.watchdogDueLocked()
 	delay := time.Until(due)
 	if delay < 0 {
 		delay = 0
@@ -672,9 +726,11 @@ func (o *operation) fireWatchdog() {
 		o.mu.Unlock()
 		return
 	}
-	timeout := o.watchdogTimeoutLocked()
-	idle := time.Since(o.lastEventAt)
-	if idle < timeout {
+	if !o.parkedUntil.IsZero() && !time.Now().Before(o.parkedUntil) {
+		o.clearParkLocked()
+	}
+	due := o.watchdogDueLocked()
+	if time.Now().Before(due) {
 		o.scheduleWatchdogLocked()
 		o.mu.Unlock()
 		return
@@ -701,13 +757,15 @@ func (o *operation) fireWatchdog() {
 		o.mu.Unlock()
 		return
 	}
-	currentTimeout := o.watchdogTimeoutLocked()
-	if time.Since(o.lastEventAt) < currentTimeout {
+	if !o.parkedUntil.IsZero() && !time.Now().Before(o.parkedUntil) {
+		o.clearParkLocked()
+	}
+	if time.Now().Before(o.watchdogDueLocked()) {
 		o.scheduleWatchdogLocked()
 		o.mu.Unlock()
 		return
 	}
-	summary := watchdogSummary(idle)
+	summary := watchdogSummary(time.Since(o.lastEventAt))
 	id := o.nextEventIDLocked()
 	var msg map[string]any
 	var status SessionStatus
@@ -816,6 +874,7 @@ func (o *operation) forwardToolResult(msg toolResultMessage) {
 
 func (o *operation) scheduleCleanupLocked() {
 	o.stopWatchdogLocked()
+	o.clearParkLocked()
 	if o.cleanupTimer == nil {
 		o.cleanupTimer = time.AfterFunc(o.server.cleanupDelay, o.cleanup)
 		return
